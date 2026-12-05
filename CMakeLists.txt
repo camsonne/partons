@@ -163,6 +163,9 @@ target_link_libraries(
 # standard GPD model, the batched API against the module path, and autograd.
 if(PARTONS_WITH_TORCH)
     add_executable(dvcs_cff_torch_check test/torch/dvcs_cff_torch_check.cpp)
+    # It includes PARTONS as an installed library would be (<partons/...>), so
+    # point it at this source tree's headers: nothing is installed yet.
+    target_include_directories(dvcs_cff_torch_check PRIVATE ${CMAKE_SOURCE_DIR}/include)
     target_link_libraries(dvcs_cff_torch_check
         PARTONS
         ${ElementaryUtils_LIBRARIES}
