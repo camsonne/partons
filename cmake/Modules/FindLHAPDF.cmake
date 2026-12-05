@@ -34,7 +34,7 @@ if (LHAPDF_CONFIG)
   )
 
   exec_program(${LHAPDF_CONFIG}
-    ARGS --incdir 
+    ARGS --includedir
     OUTPUT_VARIABLE LHAPDF_INCLUDE_DIR 
   )
   set(LHAPDF_INCLUDE_DIR ${LHAPDF_INCLUDE_DIR} CACHE PATH INTERNAL)
