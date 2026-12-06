@@ -10,6 +10,7 @@ project(PARTONS CXX)
 # (C++17 by default; the optional LibTorch backend, see below, needs C++20 --
 # LibTorch >= 2.6 headers do not compile with an earlier standard)
 option(PARTONS_WITH_TORCH "Build the LibTorch tensor backend (DVCSCFFTorch)" OFF)
+option(PARTONS_BUILD_CHECKS "Build the check programs that need no optional dependency (test/ioffe_time)" OFF)
 if(PARTONS_WITH_TORCH)
    set(PARTONS_CXX_STANDARD 20)
 else()
@@ -178,6 +179,29 @@ if(PARTONS_WITH_TORCH)
     add_test(NAME dvcs_cff_torch_check
         COMMAND dvcs_cff_torch_check
         WORKING_DIRECTORY $<TARGET_FILE_DIR:dvcs_cff_torch_check>)
+endif()
+
+# Check program of the Ioffe-time distribution modules (light-cone ITD and reduced
+# pseudo-ITD with one-loop matching, including non-zero skewness):
+#
+#   cmake -DPARTONS_BUILD_CHECKS=ON ... ; ctest
+if(PARTONS_BUILD_CHECKS)
+    add_executable(ioffe_time_check test/ioffe_time/ioffe_time_check.cpp)
+    target_include_directories(ioffe_time_check BEFORE PRIVATE ${CMAKE_SOURCE_DIR}/include)
+    target_link_libraries(ioffe_time_check
+        PARTONS
+        ${ElementaryUtils_LIBRARIES}
+        ${NumA++_LIBRARIES})
+    # Partons::init() needs partons.properties (and what it points to) next to
+    # the executable.
+    add_custom_command(TARGET ioffe_time_check POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_SOURCE_DIR}/test/torch/config
+        $<TARGET_FILE_DIR:ioffe_time_check>)
+    enable_testing()
+    add_test(NAME ioffe_time_check
+        COMMAND ioffe_time_check
+        WORKING_DIRECTORY $<TARGET_FILE_DIR:ioffe_time_check>)
 endif()
 
 # install

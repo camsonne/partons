@@ -61,6 +61,38 @@ class RunningAlphaStrongModule;
  * so that the GPD model is evaluated only once per \f$x\f$ node, and the matching is exact in the sense of the
  * plus prescription.
  *
+ * **Non-zero skewness.** For \f$\xi \neq 0\f$ (pseudo-GPDs @cite Radyushkin:2019owq) the one-loop correction
+ * moves the two ends of the operator separately, \f$\bar{\psi}(0) \ldots \psi(z) \to \bar{\psi}(u z) \ldots \psi((1-v) z)\f$.
+ * With the generalized ITD defined for the symmetric operator,
+ * \f$\mathcal{I}(\nu, \xi) = \int \mathrm{d}x \, e^{i x \nu} F(x, \xi)\f$ with \f$\nu = P \cdot z\f$,
+ * \f$P = (p + p')/2\f$, a shift of the centre of the operator by \f$(u-v) z / 2\f$ gives the phase
+ * \f$e^{\mp i (u-v) \xi \nu}\f$, and
+ * \f[
+ * \mathfrak{M}(\nu, \xi, z^{2}) = \mathcal{I}(\nu, \xi) - \frac{\alpha_{s} C_{F}}{2\pi}
+ * \int_{0}^{1} \mathrm{d}u \int_{0}^{1-u} \mathrm{d}v \, \left[ L \, b(u, v) + d(u, v) \right]
+ * \left[ \cos((u-v) \xi \nu) \, \mathcal{I}((1-u-v) \nu, \xi) - \mathcal{I}(\nu, \xi) \right] \,,
+ * \f]
+ * with \f$L = \ln(z^{2} \mu^{2} e^{2\gamma_{E}+1}/4)\f$,
+ * \f$b(u, v) = \delta(u) \bar{v}/v + \delta(v) \bar{u}/u + 1\f$ (the Balitsky-Braun/ERBL kernel; no 1 for transversity) and
+ * \f$d(u, v) = 2 \delta(u) \ln v / v + 2 \delta(v) \ln u / u - 2\f$ (no -2 for transversity). The subtraction of
+ * \f$\mathcal{I}(\nu, \xi)\f$ is the plus prescription left by the ratio with the rest-frame forward matrix element.
+ * The kernel is symmetric in \f$u \leftrightarrow v\f$, so the result does not depend on the sign convention of the phase,
+ * and it is even in \f$\xi\f$. The delta-function ("vertex") terms and the integral over the position of the centre
+ * in the "box" term reduce everything to a single integral over the remaining length fraction, and the kernel of the
+ * \f$x\f$-integral becomes
+ * \f[
+ * K = e^{i w} - \frac{\alpha_{s} C_{F}}{2\pi} \int_{0}^{1} \mathrm{d}u \left\{
+ * \left[ L \frac{2u}{1-u} + \frac{4 \ln(1-u)}{1-u} \right] \left( e^{i u w} \cos(\bar{u} \eta) - e^{i w} \right)
+ * + \left[ L - 2 \right] \left( e^{i u w} \frac{\sin(\bar{u} \eta)}{\eta} - \bar{u} e^{i w} \right) \right\} \,,
+ * \quad w = x \nu \,, \ \eta = \xi \nu \,,
+ * \f]
+ * which reduces to the forward kernel above for \f$\eta \to 0\f$. The logarithmic part reproduces the leading-order
+ * evolution of GPDs: order by order in \f$\nu\f$ the conformal moments \f$\xi^{n} C_{n}^{3/2}(x/\xi)\f$ are its
+ * eigenfunctions with the non-singlet anomalous dimensions (checked exactly up to n = 7, and numerically by
+ * test/ioffe_time). The finite part is fixed by the forward limit for the vertex terms (functions of one variable);
+ * for the box term the forward limit fixes only its integral at fixed u + v, and the constant -2 is taken from
+ * @cite Radyushkin:2019owq.
+ *
  * Remarks:
  * - the factorization scale \f$\mu_{F}^{2}\f$ of the kinematics is used as \f$\mu^{2}\f$, and \f$\alpha_{s}\f$ is
  *   evaluated at \f$\mu_{R}^{2}\f$ (or given as a fixed number),
@@ -68,9 +100,7 @@ class RunningAlphaStrongModule;
  *   flavor), divide by the same combination at \f$\nu = 0\f$ to obtain the reduced distribution normalized to
  *   \f$\mathfrak{M}(0, z^{2}) = 1\f$. For the isovector combination \f$u - d\f$ of unpolarized quarks the
  *   normalization is automatic when the model satisfies the quark number sum rule,
- * - the one-loop matching implemented here is the forward one, hence the module requires \f$\xi = 0\f$. The
- *   \f$t\f$-dependence is allowed (it enters through the GPD model only), giving the pseudo-ITD of zero-skewness
- *   GPDs, as studied on the lattice,
+ * - the \f$t\f$-dependence enters through the GPD model only,
  * - gluons are transformed with the leading-order kernel only (the gluon one-loop matching is not implemented),
  * - for \f$z^{2} = 0\f$ the matching logarithm is ill defined; use IoffeTimeDistributionLightCone instead.
  *
@@ -208,21 +238,27 @@ private:
     MatchingKernelType resolveMatchingKernelType(GPDType::Type gpdType) const;
 
     /**
-     * Logarithmic part of the one-loop kernel, \f$B(u)\f$ (without plus prescription).
+     * Logarithmic part of the box term of the one-loop kernel in (u, v) space: 1, or 0 for transversity.
      */
-    double kernelB(double u) const;
+    double kernelBoxB() const;
 
     /**
-     * Finite part of the one-loop kernel, \f$D(u)\f$ (without plus prescription).
+     * Finite part of the box term of the one-loop kernel in (u, v) space: -2, or 0 for transversity.
      */
-    double kernelD(double u) const;
+    double kernelBoxD() const;
 
     /**
-     * Integrand of the u-convolution: \f$[L B(u) + D(u)] (\cos(u w) - \cos(w))\f$ or the sine counterpart.
-     * @param u Integration variable.
+     * Integrand of the u-convolution, see the class description (real or imaginary part), after the change of
+     * variable \f$1 - u = s^{4}\f$ that makes it smooth at \f$u \to 1\f$.
+     * @param s Integration variable, in [0, 1].
      * @param params Parameters: [0] w = x nu, [1] component (0 for real part, 1 for imaginary part).
      */
-    double matchingIntegrand(double u, std::vector<double>& params);
+    double matchingIntegrand(double s, std::vector<double>& params);
+
+    /**
+     * Create the integration routine of the u-convolution (Gauss-Legendre with a fixed number of nodes).
+     */
+    static NumA::Integrator1D* newMatchingIntegrator();
 
     /**
      * Evaluate (and cache) real and imaginary parts of the matched kernel at given x.

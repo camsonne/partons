@@ -2,11 +2,13 @@
 
 #include <ElementaryUtils/logger/CustomException.h>
 #include <ElementaryUtils/parameters/GenericType.h>
+#include <ElementaryUtils/parameters/Parameters.h>
 #include <ElementaryUtils/string_utils/Formatter.h>
 #include <ElementaryUtils/string_utils/StringUtils.h>
 #include <NumA/functor/one_dimension/Functor1D.h>
 #include <NumA/integration/one_dimension/Integrator1D.h>
 #include <NumA/integration/one_dimension/IntegratorType1D.h>
+#include <NumA/integration/one_dimension/QuadratureIntegrator1D.h>
 #include <cmath>
 
 #include "../../../../include/partons/BaseObjectRegistry.h"
@@ -21,6 +23,7 @@ namespace {
 
 const double COLOR_FACTOR_CF = 4. / 3.; ///< Casimir of the fundamental representation of SU(3).
 const double EULER_GAMMA = 0.57721566490153286; ///< Euler-Mascheroni constant.
+const unsigned int MATCHING_NUMBER_OF_NODES = 64; ///< Number of Gauss-Legendre nodes for the matching integral.
 
 } /* namespace */
 
@@ -42,8 +45,7 @@ IoffeTimeDistributionPseudoNLO::IoffeTimeDistributionPseudoNLO(
                 0.), m_logZ2Mu2(0.), m_pMatchingIntegrator(0), m_pMatchingIntegrand(
                 0) {
 
-    m_pMatchingIntegrator = NumA::Integrator1D::newIntegrator(
-            NumA::IntegratorType1D::GK21_ADAPTIVE);
+    m_pMatchingIntegrator = newMatchingIntegrator();
 
     initFunctorsForIntegrations();
 }
@@ -65,8 +67,7 @@ IoffeTimeDistributionPseudoNLO::IoffeTimeDistributionPseudoNLO(
     if (other.m_pMatchingIntegrator != 0) {
         m_pMatchingIntegrator = other.m_pMatchingIntegrator->clone();
     } else {
-        m_pMatchingIntegrator = NumA::Integrator1D::newIntegrator(
-                NumA::IntegratorType1D::GK21_ADAPTIVE);
+        m_pMatchingIntegrator = newMatchingIntegrator();
     }
 
     initFunctorsForIntegrations();
@@ -88,6 +89,19 @@ IoffeTimeDistributionPseudoNLO::~IoffeTimeDistributionPseudoNLO() {
         delete m_pMatchingIntegrand;
         m_pMatchingIntegrand = 0;
     }
+}
+
+NumA::Integrator1D* IoffeTimeDistributionPseudoNLO::newMatchingIntegrator() {
+
+    //fixed Gauss-Legendre rule: after the change of variable used in matchingIntegrand() the integrand is smooth
+    NumA::Integrator1D* pIntegrator = NumA::Integrator1D::newIntegrator(
+            NumA::IntegratorType1D::GL);
+
+    pIntegrator->configure(
+            ElemUtils::Parameters(NumA::QuadratureIntegrator1D::PARAM_NAME_N,
+                    MATCHING_NUMBER_OF_NODES));
+
+    return pIntegrator;
 }
 
 void IoffeTimeDistributionPseudoNLO::initFunctorsForIntegrations() {
@@ -309,14 +323,6 @@ void IoffeTimeDistributionPseudoNLO::isModuleWellConfigured() {
                         << " or provide a RunningAlphaStrongModule");
     }
 
-    if (fabs(m_xi) > 1.E-10) {
-        throw ElemUtils::CustomException(getClassName(), __func__,
-                ElemUtils::Formatter()
-                        << "The one-loop matching implemented in this module is the forward one, xi must be 0 (got xi = "
-                        << m_xi
-                        << "). Use IoffeTimeDistributionLightCone for skewed kinematics.");
-    }
-
     if (m_z2 <= 0.) {
         throw ElemUtils::CustomException(getClassName(), __func__,
                 ElemUtils::Formatter() << "Pseudo-distributions need z2 > 0 (got z2 = "
@@ -377,43 +383,75 @@ void IoffeTimeDistributionPseudoNLO::computeDistribution(GPDType::Type gpdType,
     transform(gpdType, realPart, imaginaryPart);
 }
 
-double IoffeTimeDistributionPseudoNLO::kernelB(double u) const {
+double IoffeTimeDistributionPseudoNLO::kernelBoxB() const {
 
     switch (m_activeKernelType) {
     case TRANSVERSITY:
-        return 2. * u / (1. - u);
+        return 0.;
     default:
-        return (1. + u * u) / (1. - u);
+        return 1.;
     }
 }
 
-double IoffeTimeDistributionPseudoNLO::kernelD(double u) const {
+double IoffeTimeDistributionPseudoNLO::kernelBoxD() const {
 
     switch (m_activeKernelType) {
     case TRANSVERSITY:
-        return 4. * log(1. - u) / (1. - u);
+        return 0.;
     default:
-        return 4. * log(1. - u) / (1. - u) - 2. * (1. - u);
+        return -2.;
     }
 }
 
-double IoffeTimeDistributionPseudoNLO::matchingIntegrand(double u,
+double IoffeTimeDistributionPseudoNLO::matchingIntegrand(double s,
         std::vector<double>& params) {
 
-    //end-point (measure zero, avoid 1/(1-u))
-    if (1. - u < 1.E-14) {
+    //change of variable 1 - u = s^4: removes the ln(1-u) end-point singularity left by the plus prescription
+    double oneMinusU = s * s * s * s;
+
+    //end-point (measure zero)
+    if (oneMinusU < 1.E-300) {
         return 0.;
     }
+
+    double u = 1. - oneMinusU;
+    double jacobian = 4. * s * s * s;
 
     double w = params.at(0);
     int component = static_cast<int>(params.at(1));
 
-    //plus prescription: (e^{iuw} - e^{iw})
-    double oscillatory =
-            (component == 0) ?
-                    (cos(u * w) - cos(w)) : (sin(u * w) - sin(w));
+    //skewness enters through eta = xi nu only
+    double eta = m_xi * m_nu;
+    double arg = oneMinusU * eta;
 
-    return (m_logZ2Mu2 * kernelB(u) + kernelD(u)) * oscillatory;
+    //vertex diagrams: one end of the operator is moved, phase cos((1-u) eta);
+    //e^{iuw} cos((1-u) eta) - e^{iw} is written in a form free of cancellations for u -> 1
+    double halfW = 0.5 * oneMinusU * w;
+    double halfArg = 0.5 * arg;
+    double midPhase = 0.5 * (1. + u) * w;
+
+    double shifted, subtraction, difference;
+
+    if (component == 0) {
+        shifted = cos(u * w);
+        subtraction = cos(w);
+        difference = 2. * sin(midPhase) * sin(halfW);
+    } else {
+        shifted = sin(u * w);
+        subtraction = sin(w);
+        difference = -2. * cos(midPhase) * sin(halfW);
+    }
+
+    double vertex = difference - 2. * shifted * sin(halfArg) * sin(halfArg);
+
+    //box diagram: both ends are moved, the phase integrated over the position of the
+    //centre of the operator gives (1-u) sin((1-u) eta) / ((1-u) eta)
+    double sinc = (fabs(arg) < 1.E-4) ? (1. - arg * arg / 6.) : (sin(arg) / arg);
+    double box = oneMinusU * (shifted * sinc - subtraction);
+
+    return jacobian
+            * ((m_logZ2Mu2 * 2. * u + 4. * log(oneMinusU)) / oneMinusU * vertex
+                    + (m_logZ2Mu2 * kernelBoxB() + kernelBoxD()) * box);
 }
 
 const std::pair<double, double>& IoffeTimeDistributionPseudoNLO::matchedKernel(
@@ -429,8 +467,8 @@ const std::pair<double, double>& IoffeTimeDistributionPseudoNLO::matchedKernel(
         double re = cos(w);
         double im = sin(w);
 
-        //the plus-prescription convolution vanishes identically at w = 0
-        if (w != 0. && m_prefactor != 0.) {
+        //the plus-prescription convolution vanishes identically at nu = 0
+        if (m_nu != 0. && m_prefactor != 0.) {
 
             std::vector<double> params(2, 0.);
             params[0] = w;

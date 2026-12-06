@@ -29,12 +29,15 @@ namespace PARTONS {
 
 const std::string IoffeTimeDistributionModule::IOFFE_TIME_DISTRIBUTION_MODULE_CLASS_NAME =
         "IoffeTimeDistributionModule";
+const std::string IoffeTimeDistributionModule::PARAM_NAME_GPD_XI_MIN =
+        "gpdXiMin";
 
 IoffeTimeDistributionModule::IoffeTimeDistributionModule(
         const std::string &className) :
         ModuleObject(className, ChannelType::UNDEFINED), MathIntegratorModule(), m_nu(
                 0.), m_z2(0.), m_xi(0.), m_t(0.), m_MuF2(0.), m_MuR2(0.), m_currentGPDComputeType(
-                GPDType::UNDEFINED), m_pGPDModule(0), m_pIntegrand(0) {
+                GPDType::UNDEFINED), m_pGPDModule(0), m_gpdXiMin(0.), m_pIntegrand(
+                0) {
 
     //default integration routine: adaptive Gauss-Kronrod, well suited for oscillatory integrands
     setIntegrator(NumA::IntegratorType1D::GK21_ADAPTIVE);
@@ -58,7 +61,8 @@ IoffeTimeDistributionModule::IoffeTimeDistributionModule(
                 other.m_z2), m_xi(other.m_xi), m_t(other.m_t), m_MuF2(
                 other.m_MuF2), m_MuR2(other.m_MuR2), m_currentGPDComputeType(
                 other.m_currentGPDComputeType), m_listGPDTypeAvailable(
-                other.m_listGPDTypeAvailable), m_pGPDModule(0), m_pIntegrand(0) {
+                other.m_listGPDTypeAvailable), m_pGPDModule(0), m_gpdXiMin(
+                other.m_gpdXiMin), m_pIntegrand(0) {
 
     if (other.m_pGPDModule != 0) {
         m_pGPDModule = m_pModuleObjectFactory->cloneModuleObject(
@@ -140,6 +144,17 @@ void IoffeTimeDistributionModule::configure(
         const ElemUtils::Parameters &parameters) {
     ModuleObject::configure(parameters);
     configureIntegrator(parameters);
+
+    if (parameters.isAvailable(
+            IoffeTimeDistributionModule::PARAM_NAME_GPD_XI_MIN)) {
+
+        setGPDXiMin(parameters.getLastAvailable().toDouble());
+
+        info(__func__,
+                ElemUtils::Formatter()
+                        << IoffeTimeDistributionModule::PARAM_NAME_GPD_XI_MIN
+                        << " configured with value = " << m_gpdXiMin);
+    }
 }
 
 void IoffeTimeDistributionModule::prepareSubModules(
@@ -265,6 +280,25 @@ void IoffeTimeDistributionModule::setGPDModule(GPDModule* pGPDModule) {
     m_pGPDModule = pGPDModule;
 }
 
+double IoffeTimeDistributionModule::getGPDXiMin() const {
+    return m_gpdXiMin;
+}
+
+void IoffeTimeDistributionModule::setGPDXiMin(double gpdXiMin) {
+
+    if (gpdXiMin < 0.) {
+        throw ElemUtils::CustomException(getClassName(), __func__,
+                ElemUtils::Formatter() << "Value must be >= 0, got "
+                        << gpdXiMin);
+    }
+
+    m_gpdXiMin = gpdXiMin;
+}
+
+double IoffeTimeDistributionModule::getXiOfGPD() const {
+    return (fabs(m_xi) < m_gpdXiMin) ? m_gpdXiMin : m_xi;
+}
+
 void IoffeTimeDistributionModule::setKinematics(
         const IoffeTimeKinematic& kinematic) {
     m_nu = kinematic.getNu().makeSameUnitAs(PhysicalUnit::NONE).getValue();
@@ -344,7 +378,8 @@ const PartonDistribution& IoffeTimeDistributionModule::evaluateGPD(double x) {
         it = m_GPDCache.insert(
                 std::pair<double, PartonDistribution>(x,
                         m_pGPDModule->compute(
-                                GPDKinematic(x, m_xi, m_t, m_MuF2, m_MuR2),
+                                GPDKinematic(x, getXiOfGPD(), m_t, m_MuF2,
+                                        m_MuR2),
                                 m_currentGPDComputeType))).first;
     }
 
@@ -356,95 +391,87 @@ double IoffeTimeDistributionModule::integrand(double x,
 
     int partonCode = static_cast<int>(params.at(0));
     int componentCode = static_cast<int>(params.at(1));
-    int fieldCode = static_cast<int>(params.at(2));
 
     bool isQuark = (partonCode != GLUON);
 
-    //kernel
-    double kernel =
-            (componentCode == REAL_PART) ?
-                    kernelRealPart(x, isQuark) : kernelImaginaryPart(x, isQuark);
-
-    //GPD
-    const PartonDistribution& partonDistribution = evaluateGPD(x);
-
-    double value = 0.;
-
+    //gluons: the model is used for x > 0 only, the other half follows from the parity of the gluon GPD
+    //(selected in transform()), which gives the factor 2
     if (!isQuark) {
-        value = partonDistribution.getGluonDistribution().getGluonDistribution();
-    } else {
 
-        const QuarkDistribution& quarkDistribution =
-                partonDistribution.getQuarkDistribution(
-                        static_cast<QuarkFlavor::Type>(partonCode));
+        double value =
+                evaluateGPD(x).getGluonDistribution().getGluonDistribution();
 
-        switch (fieldCode) {
-        case FULL:
-            value = quarkDistribution.getQuarkDistribution();
-            break;
-        case PLUS:
-            value = quarkDistribution.getQuarkDistributionPlus();
-            break;
-        case MINUS:
-            value = quarkDistribution.getQuarkDistributionMinus();
-            break;
-        default:
-            throw ElemUtils::CustomException(getClassName(), __func__,
-                    ElemUtils::Formatter() << "Unknown field code "
-                            << fieldCode);
-        }
+        return 2. * value
+                * ((componentCode == REAL_PART) ?
+                        kernelRealPart(x, isQuark) :
+                        kernelImaginaryPart(x, isQuark));
     }
 
-    return kernel * value;
+    //GPD at x and -x (two separate cache entries, references stay valid in a std::map)
+    const PartonDistribution& atPlusX = evaluateGPD(x);
+    const PartonDistribution& atMinusX = evaluateGPD(-x);
+
+    double valuePlusX = atPlusX.getQuarkDistribution(
+            static_cast<QuarkFlavor::Type>(partonCode)).getQuarkDistribution();
+    double valueMinusX = atMinusX.getQuarkDistribution(
+            static_cast<QuarkFlavor::Type>(partonCode)).getQuarkDistribution();
+
+    //K(-x) = K(x)^*: the real part of the kernel sees the even part of the GPD, the imaginary part the odd one
+    if (componentCode == REAL_PART) {
+        return kernelRealPart(x, isQuark) * (valuePlusX + valueMinusX);
+    }
+
+    return kernelImaginaryPart(x, isQuark) * (valuePlusX - valueMinusX);
 }
 
-double IoffeTimeDistributionModule::integrateWithBreakPoints(double xMin,
-        double xMax, std::vector<double>& params) {
+double IoffeTimeDistributionModule::integrateWithBreakPoints(
+        std::vector<double>& params) {
 
-    //points where GPDs are usually not smooth
-    std::vector<double> points;
+    //GPDs are not smooth at x = xi
+    double xi = fabs(getXiOfGPD());
 
-    points.push_back(xMin);
-
-    double candidates[3] = { -m_xi, 0., m_xi };
-
-    for (int i = 0; i < 3; i++) {
-        if (candidates[i] > xMin && candidates[i] < xMax) {
-            points.push_back(candidates[i]);
-        }
+    if (xi > 0. && xi < 1.) {
+        return integrate(m_pIntegrand, 0., xi, params)
+                + integrate(m_pIntegrand, xi, 1., params);
     }
 
-    points.push_back(xMax);
+    return integrate(m_pIntegrand, 0., 1., params);
+}
 
-    std::sort(points.begin(), points.end());
+bool IoffeTimeDistributionModule::isSingletEvenInX(GPDType::Type gpdType) {
 
-    //integrate piecewise
-    double result = 0.;
-
-    for (size_t i = 0; i + 1 < points.size(); i++) {
-        if (points[i + 1] - points[i] > 0.) {
-            result += integrate(m_pIntegrand, points[i], points[i + 1], params);
-        }
+    switch (gpdType) {
+    case GPDType::Ht:
+    case GPDType::Et:
+        return true;
+    default:
+        return false;
     }
-
-    return result;
 }
 
 void IoffeTimeDistributionModule::transform(GPDType::Type gpdType,
         PartonDistribution& realPart, PartonDistribution& imaginaryPart) {
 
     //parameters of the integrand
-    std::vector<double> params(3, 0.);
+    std::vector<double> params(2, 0.);
+
+    //the singlet combination is odd in x for vector-like GPDs and even for axial-like ones,
+    //the gluon GPD has the opposite parity
+    bool singletIsEven = isSingletEvenInX(gpdType);
 
     //gluons
     params[0] = GLUON;
-    params[2] = FULL;
 
-    params[1] = REAL_PART;
-    double gluonRe = integrateWithBreakPoints(-1., 1., params);
+    double gluonRe = 0.;
+    double gluonIm = 0.;
 
-    params[1] = IMAGINARY_PART;
-    double gluonIm = integrateWithBreakPoints(-1., 1., params);
+    if (singletIsEven) {
+        params[1] = IMAGINARY_PART;
+        gluonIm = integrateWithBreakPoints(params);
+    } else {
+        params[1] = REAL_PART;
+        gluonRe = integrateWithBreakPoints(params);
+    }
 
     realPart.setGluonDistribution(GluonDistribution(gluonRe));
     imaginaryPart.setGluonDistribution(GluonDistribution(gluonIm));
@@ -461,38 +488,26 @@ void IoffeTimeDistributionModule::transform(GPDType::Type gpdType,
 
         params[0] = static_cast<double>(flavors[i]);
 
-        //full range: quarks and antiquarks
-        params[2] = FULL;
-
+        //even part of the GPD with the real part of the kernel
         params[1] = REAL_PART;
-        double fullRe = integrateWithBreakPoints(-1., 1., params);
+        double re = integrateWithBreakPoints(params);
 
+        //odd part of the GPD with the imaginary part of the kernel
         params[1] = IMAGINARY_PART;
-        double fullIm = integrateWithBreakPoints(-1., 1., params);
+        double im = integrateWithBreakPoints(params);
 
-        //singlet combination over x in [0, 1]
-        params[2] = PLUS;
-
-        params[1] = REAL_PART;
-        double plusRe = integrateWithBreakPoints(0., 1., params);
-
-        params[1] = IMAGINARY_PART;
-        double plusIm = integrateWithBreakPoints(0., 1., params);
-
-        //non-singlet combination over x in [0, 1]
-        params[2] = MINUS;
-
-        params[1] = REAL_PART;
-        double minusRe = integrateWithBreakPoints(0., 1., params);
-
-        params[1] = IMAGINARY_PART;
-        double minusIm = integrateWithBreakPoints(0., 1., params);
-
-        //store
-        realPart.addQuarkDistribution(
-                QuarkDistribution(flavors[i], fullRe, plusRe, minusRe));
-        imaginaryPart.addQuarkDistribution(
-                QuarkDistribution(flavors[i], fullIm, plusIm, minusIm));
+        //store: full distribution and its singlet (plus) and non-singlet (minus) parts
+        if (singletIsEven) {
+            realPart.addQuarkDistribution(
+                    QuarkDistribution(flavors[i], re, re, 0.));
+            imaginaryPart.addQuarkDistribution(
+                    QuarkDistribution(flavors[i], im, 0., im));
+        } else {
+            realPart.addQuarkDistribution(
+                    QuarkDistribution(flavors[i], re, 0., re));
+            imaginaryPart.addQuarkDistribution(
+                    QuarkDistribution(flavors[i], im, im, 0.));
+        }
     }
 }
 

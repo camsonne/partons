@@ -7,6 +7,10 @@
 * addition of Ioffe-time distributions, the quantities lattice QCD gives access to (quasi- and pseudo-distributions), allowing GPD models to be confronted with lattice data, e.g. in global fits:
    * new kinematics `IoffeTimeKinematic` (nu, z2, xi, t, MuF2, MuR2) and result `IoffeTimeDistributionResult` (real and imaginary parts for all partons, isovector combination)
    * new abstract module `IoffeTimeDistributionModule` (Fourier transform of any GPD model with respect to x) with implementations `IoffeTimeDistributionLightCone` (light-cone ITD) and `IoffeTimeDistributionPseudoNLO` (reduced pseudo-ITD at finite separation with one-loop matching; unpolarized, helicity and transversity kernels)
+   * one-loop matching of the reduced pseudo-ITD at non-zero skewness (pseudo-GPDs) in `IoffeTimeDistributionPseudoNLO`: the kernel in (u, v) space (two ends of the operator moved separately) is reduced to one integral, its logarithmic part reproduces the leading-order non-singlet evolution of the conformal moments
+   * integration over x in [0, 1] with the quark and antiquark contributions combined before integration; plus (singlet) and minus (non-singlet) fields of the result defined such that full = plus + minus
+   * parameter `gpdXiMin` (smallest skewness passed to the GPD model) for the forward limit with models that cannot be evaluated at xi = 0, e.g. the GK family
+   * check program `test/ioffe_time/ioffe_time_check` (CMake option `PARTONS_BUILD_CHECKS`) and exact check of the anomalous dimensions `test/ioffe_time/conformal_moments_check.py`
    * new service `IoffeTimeDistributionService` (XML tasks `computeSingleKinematic`, `computeManyKinematic`, `printResults`), kinematics from file via `KinematicUtils::getIoffeTimeKinematicFromFile`, optional property `ioffe_time.service.batch.size`
 
 ------

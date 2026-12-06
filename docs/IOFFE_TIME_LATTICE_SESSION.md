@@ -179,3 +179,78 @@ First thing to do on a machine with the PARTONS stack: build `partons` and
    on the Gauss–Legendre grid) and an `ObservableKind` for Re/Im pseudo-ITD in
    `ReplicaDataset`, with the matching kernel above applied to the grid weights.
 5. Optionally open pull requests for both branches.
+
+## 8. Follow-up of 2026-12-06: skewed matching, first build, first run
+
+Session: https://claude.ai/code/session_01GBL4Vi9DqxMVCsscgJJoVq
+
+Sections 1-7 describe the state of September, when nothing had been compiled. This section supersedes
+them where they differ (in particular the remarks "requires xi = 0" and "not built").
+
+### What was added
+
+- **One-loop matching at xi != 0** in `IoffeTimeDistributionPseudoNLO` (pseudo-GPDs). With the generalized
+  ITD of the symmetric operator, `I(nu, xi) = int dx e^{i x nu} F(x, xi)`, `nu = P.z`, `P = (p + p')/2`:
+
+      M(nu, xi, z2) = I(nu, xi) - (alpha_s C_F / 2 pi) int_0^1 du int_0^{1-u} dv [L b(u,v) + d(u,v)]
+                                  [cos((u-v) xi nu) I((1-u-v) nu, xi) - I(nu, xi)]
+      b(u,v) = delta(u) (1-v)/v + delta(v) (1-u)/u + 1,   d(u,v) = 2 delta(u) ln(v)/v + 2 delta(v) ln(u)/u - 2
+
+  (no "+1" and no "-2" for transversity), `L = ln(z2 mu2 e^{2 gamma_E + 1} / 4)`. It is reduced analytically
+  to a single integral in the kernel of the x-integral (formula in the class documentation), now done with a
+  64-point Gauss-Legendre rule after the change of variable `1 - u = s^4`.
+- **x-integration over [0, 1]** with `F(x) + F(-x)` and `F(x) - F(-x)`: the September version integrated
+  quarks and antiquarks separately over [-1, 0] and [0, 1], which does not survive the forward limit of
+  models with a singular sea. The `plus`/`minus` fields of the result are now the singlet and non-singlet
+  parts of the distribution (full = plus + minus). Gluons use x > 0 and the parity of the gluon GPD.
+- **`gpdXiMin`** parameter (`setGPDXiMin`): `GPDGK16`/`GPDGK19` throw "Division by zero" at xi = 0, so all
+  September examples failed as written. With `gpdXiMin = 1e-4` the kinematics can keep xi = 0.
+- **Check program** `test/ioffe_time/ioffe_time_check.cpp` (`-DPARTONS_BUILD_CHECKS=ON`, then `ctest`) and
+  `test/ioffe_time/conformal_moments_check.py` (sympy).
+- `partons-example`: `gpdXiMin` in the Ioffe-time examples, new scenario
+  `computeManyKinematicsForSkewedIoffeTimeDistribution.xml` with `kinematics_ioffe_time_skewed.csv`.
+
+### What was verified (all executed)
+
+- `partons` and `partons-example` compile and link (GCC 13, Ubuntu 24.04; LHAPDF 6.5.4, APFEL++ master,
+  ElementaryUtils and NumA++ from the `camsonne` forks, without LibTorch).
+- `ioffe_time_check`: 12 checks pass. Among them: module against a brute-force evaluation of the (u, v)
+  formula above for a toy GPD with a D-term (xi = 0.1, 0.3, 0.6, nu up to 20): 3e-8; module against the
+  u-convolution of the light-cone ITD for GPDGK16 at xi = 0.2, t = -0.3 GeV2: 3e-7; xi -> 0 limit;
+  nu = 0 and alpha_s = 0 limits; threads against single evaluation; forward limit of GPDGK16
+  (xi = 1e-3 against 1e-4: 3e-5).
+- **Evolution of the D-term**: for a D-term with a single Gegenbauer coefficient d_n the dependence of the
+  matched pseudo-ITD on mu2 is exactly `gamma_n` times the light-cone ITD, with `gamma_1 = -4/3` and
+  `gamma_3 = -157/60` (1e-13). The sympy script shows the same for all conformal moments up to n = 7.
+- The three XML scenarios and the three C++ examples of `partons-example` run without error.
+  One evaluation (all flavours, real and imaginary parts, GPDGK16) takes about 10 ms.
+
+### What is not verified, and limits
+
+- **Finite part of the kernel at xi != 0.** The terms with delta(u) or delta(v) depend on one variable and are
+  fixed by the forward kernel. For the remaining ("box") term the forward limit fixes only its integral at
+  fixed u + v; the constant -2 is the form of Radyushkin, Phys. Rev. D 100 (2019) 116011, written from memory
+  (arXiv was not reachable from the build machine). Compare with that paper, and with the conventions of the
+  lattice data set, before using the finite part quantitatively.
+- **Phase convention.** The module assumes quark fields placed symmetrically around the origin. Data defined
+  with the operator between 0 and z differ by `exp(+-i xi nu)`.
+- **The D-term is a flavour singlet**: it cancels in u - d and sits in the imaginary part of u + d. The kernel
+  implemented is the quark non-singlet one. For u + d the one-loop mixing with gluons is missing, and gluons
+  are transformed at leading order only. This matters for a d3 extraction from singlet data.
+- Helicity and transversity finite parts: still as in September (open point 1 of section 7). For
+  transversity the kernel is normalised to the tensor charge at the same scale.
+- GPDGK16 gives 0.988 for u - d at nu = 0 (not 1), so "normalised automatically" holds at the 1 % level.
+- GPD models that need LHAPDF grids (MMS13, VGG99, ...) were not run: no PDF sets on the build machine.
+- `computeManyKinematic` orders results by `IndexId`, as the other services: set it when building a list of
+  kinematics by hand (the file reader does it).
+- ElementaryUtils requires the locale `en_US.UTF-8` (`locale-gen en_US.UTF-8`), otherwise every PARTONS
+  program aborts at start-up.
+
+### Build recipe used
+
+    apt-get install qtbase5-dev libqt5sql5-sqlite libsfml-dev libcln-dev libgsl-dev libeigen3-dev \
+                    libxml2-dev gfortran autoconf automake libtool locales && locale-gen en_US.UTF-8
+    # LHAPDF (gitlab.com/hepcedar/lhapdf, autoreconf -i, --disable-python), APFEL++ (github.com/vbertone/apfelxx),
+    # ElementaryUtils, NumA++ -> $PREFIX ; then, with $PREFIX/bin in PATH:
+    cmake -S partons -B build -DCMAKE_PREFIX_PATH=$PREFIX -DCMAKE_INSTALL_PREFIX=$PREFIX -DPARTONS_BUILD_CHECKS=ON
+    cmake --build build -j4 && (cd build && ctest) && cmake --install build

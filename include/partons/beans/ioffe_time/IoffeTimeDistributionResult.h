@@ -33,8 +33,10 @@ namespace PARTONS {
  * is a complex number for every parton species (quark flavors and gluons). It is stored as two PartonDistribution
  * objects: one for the real part and one for the imaginary part. The `quarkDistribution` field of a
  * QuarkDistribution holds the transform of the GPD over the full \f$x \in [-1, 1]\f$ range (quarks and
- * antiquarks), while `quarkDistributionPlus` and `quarkDistributionMinus` hold the transforms of the singlet
- * and non-singlet combinations \f$F^{q(\pm)}\f$ returned by the GPD module, restricted to \f$x \in [0, 1]\f$.
+ * antiquarks), while `quarkDistributionPlus` and `quarkDistributionMinus` hold its singlet (C-even) and
+ * non-singlet (C-odd) parts, with full = plus + minus. For vector-like GPDs (e.g. \f$H\f$, \f$E\f$) the
+ * non-singlet part is purely real and the singlet part purely imaginary; for axial-like GPDs
+ * (\f$\tilde{H}\f$, \f$\tilde{E}\f$) it is the opposite.
  *
  * In the forward limit and for unpolarized quarks, \f$F(x) = q(x)\f$ for \f$x > 0\f$ and \f$F(x) = -\bar{q}(-x)\f$
  * for \f$x < 0\f$, so that the real part of the distribution is the cosine transform of the valence combination
